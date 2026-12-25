@@ -70,6 +70,12 @@ VoiceElement.layoutOneItem = function (x, spacing, voice, minPadding, firstVoice
 		if (voice.i === 0 || child.type !== 'bar' || (voice.children[voice.i - 1].type !== 'part' && voice.children[voice.i - 1].type !== 'tempo'))
 			x += extraWidth - er;
 	}
+	if (child.lyricPrefixWidth) {
+		var availFromStart = x - voice.startx;
+		if (availFromStart < child.lyricPrefixWidth) {
+			x += child.lyricPrefixWidth - availFromStart;
+		}
+	}
 	child.setX(x);
 
 	voice.spacingduration = child.duration;

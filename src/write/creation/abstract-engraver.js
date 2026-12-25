@@ -768,13 +768,63 @@ AbstractEngraver.prototype.addNoteToAbcElement = function (abselem, elem, dot, s
 
 AbstractEngraver.prototype.addLyric = function (abselem, elem, voiceNumber) {
 	var lyricStr = "";
+	var maxPrefixCols = 0;
 	elem.lyric.forEach(function (ly) {
 		var div = ly.divider === ' ' ? "" : ly.divider;
 		lyricStr += ly.syllable + div + "\n";
+		if (ly.prefix && ly.prefix.length > maxPrefixCols) {
+			maxPrefixCols = ly.prefix.length;
+		}
 	});
 	var lyricDim = this.getTextSize.calc(lyricStr, 'vocalfont', "lyric");
 	var position = elem.positioning ? elem.positioning.vocalPosition : 'below';
-	abselem.addCentered(new RelativeElement(lyricStr, 0, lyricDim.width, undefined, { type: "lyric", position: position, height: lyricDim.height / spacing.STEP, dim: this.getTextSize.attr('vocalfont', "lyric"), voiceNumber: voiceNumber }));
+	var opt = { type: "lyric", position: position, height: lyricDim.height / spacing.STEP, dim: this.getTextSize.attr('vocalfont', "lyric"), voiceNumber: voiceNumber };
+
+	if (maxPrefixCols > 0) {
+		var spaceWidth = this.getTextSize.calc('\xA0', 'vocalfont', "lyric").width;
+		var gap = spaceWidth * 1.5;
+		var colGap = spaceWidth;
+		var colWidths = [];
+		var colTexts = [];
+		for (var c = 0; c < maxPrefixCols; c++) {
+			var maxW = 0;
+			var lines = [];
+			for (var r = 0; r < elem.lyric.length; r++) {
+				var p = elem.lyric[r].prefix;
+				var cell = (p && p[c] !== undefined) ? p[c] : "";
+				if (cell) {
+					var cellW = this.getTextSize.calc(cell, 'vocalfont', "lyric-prefix").width;
+					if (cellW > maxW) maxW = cellW;
+					lines.push(cell);
+				} else {
+					lines.push('\xA0');
+				}
+			}
+			colWidths.push(maxW);
+			colTexts.push(lines.join("\n") + "\n");
+		}
+
+		// Position prefix columns right-to-left relative to the lyric center x.
+		var prefixColumns = [];
+		var cursor = -lyricDim.width / 2 - gap;
+		for (var ci = maxPrefixCols - 1; ci >= 0; ci--) {
+			prefixColumns.unshift({
+				index: ci,
+				text: colTexts[ci],
+				dx: cursor,
+				width: colWidths[ci]
+			});
+			cursor -= colWidths[ci] + colGap;
+		}
+		opt.prefixColumns = prefixColumns;
+
+		var requiredLeft = -cursor - colGap;
+		if (!abselem.lyricPrefixWidth || requiredLeft > abselem.lyricPrefixWidth) {
+			abselem.lyricPrefixWidth = requiredLeft;
+		}
+	}
+
+	abselem.addCentered(new RelativeElement(lyricStr, 0, lyricDim.width, undefined, opt));
 };
 
 AbstractEngraver.prototype.createNote = function (elem, nostem, isSingleLineStaff, voice) { //stem presence: true for drawing stemless notehead

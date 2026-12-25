@@ -39,6 +39,13 @@ function drawRelativeElement(renderer, params, bartop) {
 			params.graphelem = renderText(renderer, { x: params.x, y: y, text: "" + params.c, type: "measurefont", klass: renderer.controller.classes.generate('bar-number'), anchor: "middle", dim: params.dim, name: "bar-number" }, true);
 			break;
 		case "lyric":
+			if (params.prefixColumns) {
+				for (var pc = 0; pc < params.prefixColumns.length; pc++) {
+					var col = params.prefixColumns[pc];
+					var prefixKlass = renderer.controller.classes.generate('lyric-prefix') + ' abcjs-lyric-prefix-' + col.index;
+					renderText(renderer, { x: params.x + col.dx, y: y, text: col.text, type: "vocalfont", klass: prefixKlass, anchor: "end", name: "lyric-prefix" }, false);
+				}
+			}
 			params.graphelem = renderText(renderer, { x: params.x, y: y, text: params.c, type: "vocalfont", klass: renderer.controller.classes.generate('lyric'), anchor: "middle", dim: params.dim, name: "lyric" }, false);
 			break;
 		case "chord":

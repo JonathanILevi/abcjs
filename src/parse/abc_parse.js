@@ -212,6 +212,42 @@ var Parse = function() {
 		return multilineVars.warningObjects;
 	};
 
+	var parseLyricPrefix = function(words) {
+		if (!words || words[0] !== '[') {
+			return { prefix: null, rest: words };
+		}
+		var cols = [];
+		var current = '';
+		var esc = false;
+		for (var i = 1; i < words.length; i++) {
+			var ch = words[i];
+			if (esc) {
+				if (ch === '|' || ch === ']' || ch === '\\')
+					current += ch;
+				else
+					current += '\\' + ch;
+				esc = false;
+				continue;
+			}
+			if (ch === '\\') {
+				esc = true;
+				continue;
+			}
+			if (ch === '|') {
+				cols.push(parseCommon.strip(current));
+				current = '';
+				continue;
+			}
+			if (ch === ']') {
+				cols.push(parseCommon.strip(current));
+				return { prefix: cols, rest: parseCommon.strip(words.substring(i + 1)) };
+			}
+			current += ch;
+		}
+		// Unclosed '[' — leave as regular lyric text
+		return { prefix: null, rest: words };
+	};
+
 	var addWords = function(line, words) {
 		if (words.indexOf('\x12') >= 0) {
 			wordsContinuation += words
@@ -222,7 +258,10 @@ var Parse = function() {
 
 		if (!line) { warn("Can't add words before the first line of music", line, 0); return; }
 		words = parseCommon.strip(words);
-		if (words[words.length-1] !== '-')
+		var prefixInfo = parseLyricPrefix(words);
+		var prefixCols = prefixInfo.prefix;
+		words = prefixInfo.rest;
+		if (words.length > 0 && words[words.length-1] !== '-')
 			words = words + ' ';	// Just makes it easier to parse below, since every word has a divider after it.
 		var word_list = [];
 		// first make a list of words from the string we are passed. A word is divided on either a space or dash.
@@ -285,6 +324,7 @@ var Parse = function() {
 		}
 
 		var inSlur = false;
+		var prefixAttached = false;
 		line.forEach(function(el) {
 			if (word_list.length !== 0) {
 				if (word_list[0].skip) {
@@ -294,16 +334,25 @@ var Parse = function() {
 						case 'bar': if (el.el_type === 'bar') word_list.shift(); break;
 					}
 					if (el.el_type !== 'bar') {
+						var skipLyric = {syllable: "", divider: " "};
+						if (prefixCols && !prefixAttached && el.el_type === 'note' && el.rest === undefined) {
+							skipLyric.prefix = prefixCols;
+							prefixAttached = true;
+						}
 						if (el.lyric === undefined)
-							el.lyric = [{syllable: "", divider: " "}];
+							el.lyric = [skipLyric];
 						else
-							el.lyric.push({syllable: "", divider: " "});
+							el.lyric.push(skipLyric);
 					}
 				} else {
 					if (el.el_type === 'note' && el.rest === undefined && !inSlur) {
 						var lyric = word_list.shift();
 						if (lyric.syllable)
 							lyric.syllable = lyric.syllable.replace(/ +/g,'\xA0');
+						if (prefixCols && !prefixAttached) {
+							lyric.prefix = prefixCols;
+							prefixAttached = true;
+						}
 						if (el.lyric === undefined)
 							el.lyric = [ lyric ];
 						else
