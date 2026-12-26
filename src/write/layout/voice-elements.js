@@ -8,6 +8,7 @@ VoiceElement.beginLayout = function (startx, voice) {
 	voice.minx = startx; // furthest left to where negatively positioned elements are allowed to go
 	voice.nextx = startx; // x position where the next element of this voice should be placed assuming no other voices and no fixed width constraints
 	voice.spacingduration = 0; // duration left to be laid out in current iteration (omitting additional spacing due to other aspects, such as bars, dots, sharps and flats)
+	voice.hasPlacedLyric = false;
 };
 
 VoiceElement.layoutEnded = function (voice) {
@@ -75,6 +76,13 @@ VoiceElement.layoutOneItem = function (x, spacing, voice, minPadding, firstVoice
 		if (availFromStart < child.lyricPrefixWidth) {
 			x += child.lyricPrefixWidth - availFromStart;
 		}
+		var availFromPrev = x - voice.minx;
+		if (voice.hasPlacedLyric && availFromPrev < child.lyricPrefixWidth) {
+			x += child.lyricPrefixWidth - availFromPrev;
+		}
+	}
+	if (child.hasLyric) {
+		voice.hasPlacedLyric = true;
 	}
 	child.setX(x);
 

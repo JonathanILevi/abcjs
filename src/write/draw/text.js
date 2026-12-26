@@ -64,7 +64,7 @@ function renderText(renderer, params, alreadyInGroup) {
 	hash.attr.y = roundNumber(hash.attr.y);
 	if (params.name)
 		hash.attr["data-name"] = params.name;
-	var elem = renderer.paper.text(text, hash.attr);
+	var elem = renderer.paper.text(text, hash.attr, undefined, undefined, params.nestSpans);
 	if (hash.font.box) {
 		var size = elem.getBBox();
 

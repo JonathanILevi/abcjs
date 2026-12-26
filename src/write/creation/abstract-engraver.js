@@ -781,8 +781,11 @@ AbstractEngraver.prototype.addLyric = function (abselem, elem, voiceNumber) {
 	var opt = { type: "lyric", position: position, height: lyricDim.height / spacing.STEP, dim: this.getTextSize.attr('vocalfont', "lyric"), voiceNumber: voiceNumber };
 
 	if (maxPrefixCols > 0) {
-		var spaceWidth = this.getTextSize.calc('\xA0', 'vocalfont', "lyric").width;
-		var gap = spaceWidth * 1.5;
+		var spaceWidth = this.getTextSize.calc('a\xA0a', 'vocalfont', "lyric").width - this.getTextSize.calc('aa', 'vocalfont', "lyric").width;
+		if (spaceWidth <= 0) {
+			spaceWidth = this.getTextSize.attr('vocalfont', "lyric").font.size * 0.3;
+		}
+		var gap = spaceWidth;
 		var colGap = spaceWidth;
 		var colWidths = [];
 		var colTexts = [];
@@ -805,13 +808,17 @@ AbstractEngraver.prototype.addLyric = function (abselem, elem, voiceNumber) {
 		}
 
 		// Position prefix columns right-to-left relative to the lyric center x.
+		// Column 0 is right-justified ("end"); all other columns are centered ("middle").
 		var prefixColumns = [];
 		var cursor = -lyricDim.width / 2 - gap;
 		for (var ci = maxPrefixCols - 1; ci >= 0; ci--) {
+			var anchor = ci === 0 ? "end" : "middle";
+			var dx = ci === 0 ? cursor : cursor - colWidths[ci] / 2;
 			prefixColumns.unshift({
 				index: ci,
 				text: colTexts[ci],
-				dx: cursor,
+				dx: dx,
+				anchor: anchor,
 				width: colWidths[ci]
 			});
 			cursor -= colWidths[ci] + colGap;
@@ -824,6 +831,7 @@ AbstractEngraver.prototype.addLyric = function (abselem, elem, voiceNumber) {
 		}
 	}
 
+	abselem.hasLyric = true;
 	abselem.addCentered(new RelativeElement(lyricStr, 0, lyricDim.width, undefined, opt));
 };
 

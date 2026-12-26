@@ -2935,6 +2935,45 @@ var Parse = function Parse() {
   this.getWarningObjects = function () {
     return multilineVars.warningObjects;
   };
+  var parseLyricPrefixAt = function parseLyricPrefixAt(words, startIdx) {
+    if (!words || words[startIdx] !== '[') {
+      return null;
+    }
+    var cols = [];
+    var current = '';
+    var esc = false;
+    for (var i = startIdx + 1; i < words.length; i++) {
+      var ch = words[i];
+      if (esc) {
+        if (ch === '|' || ch === ']' || ch === '\\') current += ch;else current += '\\' + ch;
+        esc = false;
+        continue;
+      }
+      if (ch === '\\') {
+        esc = true;
+        continue;
+      }
+      if (ch === '|') {
+        cols.push(parseCommon.strip(current));
+        current = '';
+        continue;
+      }
+      if (ch === ']') {
+        cols.push(parseCommon.strip(current));
+        var nextIdx = i + 1;
+        while (nextIdx < words.length && (words[nextIdx] === ' ' || words[nextIdx] === '\t')) {
+          nextIdx++;
+        }
+        return {
+          prefix: cols,
+          nextIndex: nextIdx
+        };
+      }
+      current += ch;
+    }
+    // Unclosed '[' — leave as regular lyric text
+    return null;
+  };
   var addWords = function addWords(line, words) {
     if (words.indexOf('\x12') >= 0) {
       wordsContinuation += words;
@@ -2947,11 +2986,19 @@ var Parse = function Parse() {
       return;
     }
     words = parseCommon.strip(words);
-    if (words[words.length - 1] !== '-') words = words + ' '; // Just makes it easier to parse below, since every word has a divider after it.
+    if (words.length > 0 && words[words.length - 1] !== '-') words = words + ' '; // Just makes it easier to parse below, since every word has a divider after it.
     var word_list = [];
     // first make a list of words from the string we are passed. A word is divided on either a space or dash.
     var last_divider = 0;
     var replace = false;
+    var pendingPrefix = null;
+    var attachPendingPrefix = function attachPendingPrefix(entry) {
+      if (pendingPrefix) {
+        entry.prefix = pendingPrefix;
+        pendingPrefix = null;
+      }
+      return entry;
+    };
     var addWord = function addWord(i) {
       var word = parseCommon.strip(words.substring(last_divider, i));
       word = word.replace(/\\([-_*|~])/g, '$1');
@@ -2960,10 +3007,10 @@ var Parse = function Parse() {
         if (replace) word = word.replace(/~/g, ' ');
         var div = words[i];
         if (div !== '_' && div !== '-') div = ' ';
-        word_list.push({
+        word_list.push(attachPendingPrefix({
           syllable: tokenizer.translateString(word),
           divider: div
-        });
+        }));
         replace = false;
         return true;
       }
@@ -2971,6 +3018,15 @@ var Parse = function Parse() {
     };
     var escNext = false;
     for (var i = 0; i < words.length; i++) {
+      if (!escNext && i === last_divider && words[i] === '[') {
+        var parsedPrefix = parseLyricPrefixAt(words, i);
+        if (parsedPrefix) {
+          pendingPrefix = parsedPrefix.prefix;
+          last_divider = parsedPrefix.nextIndex;
+          i = parsedPrefix.nextIndex - 1;
+          continue;
+        }
+      }
       switch (words[i]) {
         case ' ':
         case '\x12':
@@ -2979,37 +3035,37 @@ var Parse = function Parse() {
         case '-':
           if (!escNext && !addWord(i) && word_list.length > 0) {
             parseCommon.last(word_list).divider = '-';
-            word_list.push({
+            word_list.push(attachPendingPrefix({
               skip: true,
               to: 'next'
-            });
+            }));
           }
           break;
         case '_':
           if (!escNext) {
             addWord(i);
-            word_list.push({
+            word_list.push(attachPendingPrefix({
               skip: true,
               to: 'slur'
-            });
+            }));
           }
           break;
         case '*':
           if (!escNext) {
             addWord(i);
-            word_list.push({
+            word_list.push(attachPendingPrefix({
               skip: true,
               to: 'next'
-            });
+            }));
           }
           break;
         case '|':
           if (!escNext) {
             addWord(i);
-            word_list.push({
+            word_list.push(attachPendingPrefix({
               skip: true,
               to: 'bar'
-            });
+            }));
           }
           break;
         case '~':
@@ -3024,7 +3080,8 @@ var Parse = function Parse() {
     line.forEach(function (el) {
       if (word_list.length !== 0) {
         if (word_list[0].skip) {
-          switch (word_list[0].to) {
+          var skipToken = word_list[0];
+          switch (skipToken.to) {
             case 'next':
               if (el.el_type === 'note' && el.pitches !== null && !inSlur) word_list.shift();
               break;
@@ -3036,13 +3093,15 @@ var Parse = function Parse() {
               break;
           }
           if (el.el_type !== 'bar') {
-            if (el.lyric === undefined) el.lyric = [{
+            var skipLyric = {
               syllable: "",
               divider: " "
-            }];else el.lyric.push({
-              syllable: "",
-              divider: " "
-            });
+            };
+            if (skipToken.prefix && el.el_type === 'note' && el.rest === undefined) {
+              skipLyric.prefix = skipToken.prefix;
+              delete skipToken.prefix;
+            }
+            if (el.lyric === undefined) el.lyric = [skipLyric];else el.lyric.push(skipLyric);
           }
         } else {
           if (el.el_type === 'note' && el.rest === undefined && !inSlur) {
@@ -19446,19 +19505,74 @@ AbstractEngraver.prototype.addNoteToAbcElement = function (abselem, elem, dot, s
 };
 AbstractEngraver.prototype.addLyric = function (abselem, elem, voiceNumber) {
   var lyricStr = "";
+  var maxPrefixCols = 0;
   elem.lyric.forEach(function (ly) {
     var div = ly.divider === ' ' ? "" : ly.divider;
     lyricStr += ly.syllable + div + "\n";
+    if (ly.prefix && ly.prefix.length > maxPrefixCols) {
+      maxPrefixCols = ly.prefix.length;
+    }
   });
   var lyricDim = this.getTextSize.calc(lyricStr, 'vocalfont', "lyric");
   var position = elem.positioning ? elem.positioning.vocalPosition : 'below';
-  abselem.addCentered(new RelativeElement(lyricStr, 0, lyricDim.width, undefined, {
+  var opt = {
     type: "lyric",
     position: position,
     height: lyricDim.height / spacing.STEP,
     dim: this.getTextSize.attr('vocalfont', "lyric"),
     voiceNumber: voiceNumber
-  }));
+  };
+  if (maxPrefixCols > 0) {
+    var spaceWidth = this.getTextSize.calc('a\xA0a', 'vocalfont', "lyric").width - this.getTextSize.calc('aa', 'vocalfont', "lyric").width;
+    if (spaceWidth <= 0) {
+      spaceWidth = this.getTextSize.attr('vocalfont', "lyric").font.size * 0.3;
+    }
+    var gap = spaceWidth;
+    var colGap = spaceWidth;
+    var colWidths = [];
+    var colTexts = [];
+    for (var c = 0; c < maxPrefixCols; c++) {
+      var maxW = 0;
+      var lines = [];
+      for (var r = 0; r < elem.lyric.length; r++) {
+        var p = elem.lyric[r].prefix;
+        var cell = p && p[c] !== undefined ? p[c] : "";
+        if (cell) {
+          var cellW = this.getTextSize.calc(cell, 'vocalfont', "lyric-prefix").width;
+          if (cellW > maxW) maxW = cellW;
+          lines.push(cell);
+        } else {
+          lines.push('\xA0');
+        }
+      }
+      colWidths.push(maxW);
+      colTexts.push(lines.join("\n") + "\n");
+    }
+
+    // Position prefix columns right-to-left relative to the lyric center x.
+    // Column 0 is right-justified ("end"); all other columns are centered ("middle").
+    var prefixColumns = [];
+    var cursor = -lyricDim.width / 2 - gap;
+    for (var ci = maxPrefixCols - 1; ci >= 0; ci--) {
+      var anchor = ci === 0 ? "end" : "middle";
+      var dx = ci === 0 ? cursor : cursor - colWidths[ci] / 2;
+      prefixColumns.unshift({
+        index: ci,
+        text: colTexts[ci],
+        dx: dx,
+        anchor: anchor,
+        width: colWidths[ci]
+      });
+      cursor -= colWidths[ci] + colGap;
+    }
+    opt.prefixColumns = prefixColumns;
+    var requiredLeft = -cursor - colGap;
+    if (!abselem.lyricPrefixWidth || requiredLeft > abselem.lyricPrefixWidth) {
+      abselem.lyricPrefixWidth = requiredLeft;
+    }
+  }
+  abselem.hasLyric = true;
+  abselem.addCentered(new RelativeElement(lyricStr, 0, lyricDim.width, undefined, opt));
 };
 AbstractEngraver.prototype.createNote = function (elem, nostem, isSingleLineStaff, voice) {
   //stem presence: true for drawing stemless notehead
@@ -21527,6 +21641,7 @@ var RelativeElement = function RelativeElement(c, dx, w, pitch, opt) {
   if (opt.dim) this.dim = opt.dim;
   if (opt.position) this.position = opt.position;
   if (opt.voiceNumber !== undefined) this.voiceNumber = opt.voiceNumber;
+  if (opt.prefixColumns) this.prefixColumns = opt.prefixColumns;
   this.height = opt.height ? opt.height : 4; // The +1 is to give a little bit of padding.
   if (opt.top) this.top = opt.top;
   if (opt.bottom) this.bottom = opt.bottom;
@@ -24315,6 +24430,23 @@ function drawRelativeElement(renderer, params, bartop) {
       }, true);
       break;
     case "lyric":
+      if (params.prefixColumns) {
+        for (var pc = 0; pc < params.prefixColumns.length; pc++) {
+          var col = params.prefixColumns[pc];
+          var generated = renderer.controller.classes.generate('lyric-prefix');
+          var prefixKlass = (generated ? generated + ' ' : 'abcjs-lyric-prefix ') + 'abcjs-lyric-prefix-' + col.index;
+          renderText(renderer, {
+            x: params.x + col.dx,
+            y: y,
+            text: col.text,
+            type: "vocalfont",
+            klass: prefixKlass,
+            anchor: col.anchor || "end",
+            name: "lyric-prefix",
+            nestSpans: true
+          }, false);
+        }
+      }
       params.graphelem = renderText(renderer, {
         x: params.x,
         y: y,
@@ -25105,7 +25237,7 @@ function renderText(renderer, params, alreadyInGroup) {
   hash.attr.x = roundNumber(hash.attr.x);
   hash.attr.y = roundNumber(hash.attr.y);
   if (params.name) hash.attr["data-name"] = params.name;
-  var elem = renderer.paper.text(text, hash.attr);
+  var elem = renderer.paper.text(text, hash.attr, undefined, undefined, params.nestSpans);
   if (hash.font.box) {
     var size = elem.getBBox();
     var delta = 0;
@@ -27812,8 +27944,8 @@ VoiceElement.beginLayout = function (startx, voice) {
   voice.minx = startx; // furthest left to where negatively positioned elements are allowed to go
   voice.nextx = startx; // x position where the next element of this voice should be placed assuming no other voices and no fixed width constraints
   voice.spacingduration = 0; // duration left to be laid out in current iteration (omitting additional spacing due to other aspects, such as bars, dots, sharps and flats)
+  voice.hasPlacedLyric = false;
 };
-
 VoiceElement.layoutEnded = function (voice) {
   return voice.i >= voice.children.length;
 };
@@ -27864,6 +27996,19 @@ VoiceElement.layoutOneItem = function (x, spacing, voice, minPadding, firstVoice
     // shift right by needed amount
     // There's an exception if a bar element is after a Part element, there is no shift.
     if (voice.i === 0 || child.type !== 'bar' || voice.children[voice.i - 1].type !== 'part' && voice.children[voice.i - 1].type !== 'tempo') x += extraWidth - er;
+  }
+  if (child.lyricPrefixWidth) {
+    var availFromStart = x - voice.startx;
+    if (availFromStart < child.lyricPrefixWidth) {
+      x += child.lyricPrefixWidth - availFromStart;
+    }
+    var availFromPrev = x - voice.minx;
+    if (voice.hasPlacedLyric && availFromPrev < child.lyricPrefixWidth) {
+      x += child.lyricPrefixWidth - availFromPrev;
+    }
+  }
+  if (child.hasLyric) {
+    voice.hasPlacedLyric = true;
   }
   child.setX(x);
   voice.spacingduration = child.duration;
@@ -28388,7 +28533,7 @@ Svg.prototype.rectBeneath = function (attr) {
   if (attr['fill-opacity']) el.setAttribute("fill-opacity", attr['fill-opacity']);
   this.svg.insertBefore(el, this.svg.firstChild);
 };
-Svg.prototype.text = function (text, attr, target, spanAttr) {
+Svg.prototype.text = function (text, attr, target, spanAttr, nestSpans) {
   var el = document.createElementNS(svgNS, 'text');
   el.setAttribute("stroke", "none");
   for (var key in attr) {
@@ -28443,6 +28588,16 @@ Svg.prototype.text = function (text, attr, target, spanAttr) {
       } else {
         line.textContent = lines[i];
       }
+    }
+    // Optionally wrap the line content in an inner tspan so that styling
+    // (e.g. font-size) can target the inner span without changing the em
+    // basis of the outer span's dy line positioning.
+    if (nestSpans) {
+      var inner = document.createElementNS(svgNS, 'tspan');
+      while (line.firstChild) {
+        inner.appendChild(line.firstChild);
+      }
+      line.appendChild(inner);
     }
     el.appendChild(line);
   }

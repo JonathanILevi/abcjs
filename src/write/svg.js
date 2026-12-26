@@ -168,7 +168,7 @@ Svg.prototype.rectBeneath = function (attr) {
 	this.svg.insertBefore(el, this.svg.firstChild);
 };
 
-Svg.prototype.text = function (text, attr, target, spanAttr) {
+Svg.prototype.text = function (text, attr, target, spanAttr, nestSpans) {
 	var el = document.createElementNS(svgNS, 'text');
 	el.setAttribute("stroke", "none");
 	for (var key in attr) {
@@ -230,6 +230,15 @@ Svg.prototype.text = function (text, attr, target, spanAttr) {
 	        line.textContent = lines[i];
 	      }
     	}	
+		// Optionally wrap the line content in an inner tspan so that styling
+		// (e.g. font-size) can target the inner span without changing the em
+		// basis of the outer span's dy line positioning.
+		if (nestSpans) {
+			var inner = document.createElementNS(svgNS, 'tspan');
+			while (line.firstChild)
+				inner.appendChild(line.firstChild);
+			line.appendChild(inner);
+		}
 		el.appendChild(line);
 	}
 	if (target)

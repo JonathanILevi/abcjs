@@ -212,14 +212,14 @@ var Parse = function() {
 		return multilineVars.warningObjects;
 	};
 
-	var parseLyricPrefix = function(words) {
-		if (!words || words[0] !== '[') {
-			return { prefix: null, rest: words };
+	var parseLyricPrefixAt = function(words, startIdx) {
+		if (!words || words[startIdx] !== '[') {
+			return null;
 		}
 		var cols = [];
 		var current = '';
 		var esc = false;
-		for (var i = 1; i < words.length; i++) {
+		for (var i = startIdx + 1; i < words.length; i++) {
 			var ch = words[i];
 			if (esc) {
 				if (ch === '|' || ch === ']' || ch === '\\')
@@ -240,12 +240,16 @@ var Parse = function() {
 			}
 			if (ch === ']') {
 				cols.push(parseCommon.strip(current));
-				return { prefix: cols, rest: parseCommon.strip(words.substring(i + 1)) };
+				var nextIdx = i + 1;
+				while (nextIdx < words.length && (words[nextIdx] === ' ' || words[nextIdx] === '\t')) {
+					nextIdx++;
+				}
+				return { prefix: cols, nextIndex: nextIdx };
 			}
 			current += ch;
 		}
 		// Unclosed '[' — leave as regular lyric text
-		return { prefix: null, rest: words };
+		return null;
 	};
 
 	var addWords = function(line, words) {
@@ -258,15 +262,20 @@ var Parse = function() {
 
 		if (!line) { warn("Can't add words before the first line of music", line, 0); return; }
 		words = parseCommon.strip(words);
-		var prefixInfo = parseLyricPrefix(words);
-		var prefixCols = prefixInfo.prefix;
-		words = prefixInfo.rest;
 		if (words.length > 0 && words[words.length-1] !== '-')
 			words = words + ' ';	// Just makes it easier to parse below, since every word has a divider after it.
 		var word_list = [];
 		// first make a list of words from the string we are passed. A word is divided on either a space or dash.
 		var last_divider = 0;
 		var replace = false;
+		var pendingPrefix = null;
+		var attachPendingPrefix = function(entry) {
+			if (pendingPrefix) {
+				entry.prefix = pendingPrefix;
+				pendingPrefix = null;
+			}
+			return entry;
+		};
 		var addWord = function(i) {
 			var word = parseCommon.strip(words.substring(last_divider, i));
 			word = word.replace(/\\([-_*|~])/g, '$1')
@@ -277,7 +286,7 @@ var Parse = function() {
 				var div = words[i];
 				if (div !== '_' && div !== '-')
 					div = ' ';
-				word_list.push({syllable: tokenizer.translateString(word), divider: div});
+				word_list.push(attachPendingPrefix({syllable: tokenizer.translateString(word), divider: div}));
 				replace = false;
 				return true;
 			}
@@ -285,6 +294,15 @@ var Parse = function() {
 		};
 		var escNext = false;
 		for (var i = 0; i < words.length; i++) {
+			if (!escNext && i === last_divider && words[i] === '[') {
+				var parsedPrefix = parseLyricPrefixAt(words, i);
+				if (parsedPrefix) {
+					pendingPrefix = parsedPrefix.prefix;
+					last_divider = parsedPrefix.nextIndex;
+					i = parsedPrefix.nextIndex - 1;
+					continue;
+				}
+			}
 			switch (words[i]) {
 				case ' ':
 				case '\x12':
@@ -293,25 +311,25 @@ var Parse = function() {
 				case '-':
 					if (!escNext && !addWord(i) && word_list.length > 0) {
 						parseCommon.last(word_list).divider = '-';
-						word_list.push({skip: true, to: 'next'});
+						word_list.push(attachPendingPrefix({skip: true, to: 'next'}));
 					}
 					break;
 				case '_':
 					if (!escNext) {
 						addWord(i);
-						word_list.push({skip: true, to: 'slur'});
+						word_list.push(attachPendingPrefix({skip: true, to: 'slur'}));
 					}
 					break;
 				case '*':
 					if (!escNext) {
 						addWord(i);
-						word_list.push({skip: true, to: 'next'});
+						word_list.push(attachPendingPrefix({skip: true, to: 'next'}));
 					}
 					break;
 				case '|':
 					if (!escNext) {
 						addWord(i);
-						word_list.push({skip: true, to: 'bar'});
+						word_list.push(attachPendingPrefix({skip: true, to: 'bar'}));
 					}
 					break;
 				case '~':
@@ -324,20 +342,20 @@ var Parse = function() {
 		}
 
 		var inSlur = false;
-		var prefixAttached = false;
 		line.forEach(function(el) {
 			if (word_list.length !== 0) {
 				if (word_list[0].skip) {
-					switch (word_list[0].to) {
+					var skipToken = word_list[0];
+					switch (skipToken.to) {
 						case 'next': if (el.el_type === 'note' && el.pitches !== null && !inSlur) word_list.shift(); break;
 						case 'slur': if (el.el_type === 'note' && el.pitches !== null) word_list.shift(); break;
 						case 'bar': if (el.el_type === 'bar') word_list.shift(); break;
 					}
 					if (el.el_type !== 'bar') {
 						var skipLyric = {syllable: "", divider: " "};
-						if (prefixCols && !prefixAttached && el.el_type === 'note' && el.rest === undefined) {
-							skipLyric.prefix = prefixCols;
-							prefixAttached = true;
+						if (skipToken.prefix && el.el_type === 'note' && el.rest === undefined) {
+							skipLyric.prefix = skipToken.prefix;
+							delete skipToken.prefix;
 						}
 						if (el.lyric === undefined)
 							el.lyric = [skipLyric];
@@ -349,10 +367,6 @@ var Parse = function() {
 						var lyric = word_list.shift();
 						if (lyric.syllable)
 							lyric.syllable = lyric.syllable.replace(/ +/g,'\xA0');
-						if (prefixCols && !prefixAttached) {
-							lyric.prefix = prefixCols;
-							prefixAttached = true;
-						}
 						if (el.lyric === undefined)
 							el.lyric = [ lyric ];
 						else
